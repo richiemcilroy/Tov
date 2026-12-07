@@ -1,0 +1,35 @@
+// The TLS session cache key holds the whole origin plus the trust settings. A long origin used
+// to push the trust part out of the key, so a session made with rejectUnauthorized: false could
+// be resumed by a verifying fetch, which skips the certificate check.
+// This needs the host kept verbatim and longer than 255 bytes. If the URL parser ever rewrites
+// the padded host to 127.0.0.1, the origin gets short, the bug is no longer reached, and the
+// last line prints "verified: 200 secure hello" on correct code.
+import { readFileSync } from "node:fs"
+
+const good = process.env.TLS_GOOD ?? "0"
+const ca = try readFileSync("tests/fetch/tls/ca.pem", "utf8")
+
+// 300 zeros then octal 0177: getaddrinfo reads it as 127.0.0.1, and the origin is far past 255 bytes
+const pad = "0".repeat(300)
+const url = `https://${pad}177.0.0.1:${good}/text`
+
+function describe(e: Error): string {
+  if (e instanceof FetchError) {
+    return e.code
+  }
+  return e.name
+}
+
+async function show(label: string, p: Promise<Response, Error>): Promise<void> {
+  try {
+    const r = await p
+    const body = await r.text()
+    console.log(`${label}: ${r.status} ${body}`)
+  } catch (e) {
+    console.log(`${label}: ${describe(e)}`)
+  }
+}
+
+await show("unverified", fetch(url, { tls: { rejectUnauthorized: false }, keepalive: false }))
+await show("unverified again", fetch(url, { tls: { rejectUnauthorized: false }, keepalive: false }))
+await show("verified", fetch(url, { tls: { ca } }))
