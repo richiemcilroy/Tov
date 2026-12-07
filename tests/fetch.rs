@@ -399,7 +399,7 @@ fn main() {
     // (the expectations are Bun 1.4.0's output: another version's differences are reported, not failed)
     let bun_strict = bun_version.as_deref() == Some("1.4.0");
     let mut bun_notes = Vec::new();
-    // HTTPS: tests/fetch/tls/server.py (tls.tov and proxy.tov need it; skipped without python3)
+    // HTTPS: tests/fetch/tls/server.py (tls.tov, proxy.tov and native_tls_session.tov need it; skipped without python3)
     let tls = TlsServer::start(&dir.join("tls/server.py"));
     let mut skipped = 0;
     for case in &cases {
@@ -413,7 +413,7 @@ fn main() {
         ];
         match &tls {
             Some(t) => env.extend([("TLS_GOOD", t.ports[0].to_string()), ("TLS_EXPIRED", t.ports[1].to_string()), ("TLS_SELF", t.ports[2].to_string())]),
-            None if name == "tls" || name == "proxy" => {
+            None if name == "tls" || name == "proxy" || name == "native_tls_session" => {
                 skipped += 1;
                 continue;
             }

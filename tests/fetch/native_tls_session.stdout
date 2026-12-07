@@ -1,0 +1,3 @@
+unverified: 200 secure hello
+unverified again: 200 secure hello
+verified: ERR_TLS_CERT_ALTNAME_INVALID

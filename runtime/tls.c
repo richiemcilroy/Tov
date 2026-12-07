@@ -29,6 +29,7 @@
 #include <openssl/err.h>
 #include <openssl/mem.h>
 #include <openssl/pem.h>
+#include <openssl/sha.h>
 #include <openssl/ssl.h>
 #include <openssl/x509.h>
 
@@ -43,11 +44,13 @@ typedef struct tv_tls_ahead {
     long (*wr)(void *io, const void *buf, size_t n);
 } tv_tls_ahead;
 
+#define TV_TLS_KEY 65 /* 64 hex digits of SHA-256, and a NUL */
+
 struct tv_tls {
     SSL *ssl;
     tv_tls_ahead ahead;
     struct tv_tls_conf *conf;
-    char key[256];            /* the session cache key (origin + configuration) */
+    char key[TV_TLS_KEY];     /* the session cache key (origin + configuration) */
     char code[64];            /* the last failure's code (ERR_SSL_...), see tv_tls_why */
 };
 
@@ -230,7 +233,7 @@ static void tv_tls_attach(tv_tls *t, int fd) {
 /* ---- remembered sessions (most recent per key) */
 
 #define TV_TLS_SESSIONS 64
-typedef struct { char key[256]; SSL_SESSION *s; unsigned long stamp; } tv_tls_saved;
+typedef struct { char key[TV_TLS_KEY]; SSL_SESSION *s; unsigned long stamp; } tv_tls_saved;
 static tv_tls_saved tv_tls_sessions[TV_TLS_SESSIONS];
 static unsigned long tv_tls_clock;
 
@@ -362,6 +365,22 @@ static tv_tls_conf *tv_tls_conf_for(bool verify, const char *ca, size_t ca_len) 
 
 /* ---- operations */
 
+/* The session cache key: a digest of the whole origin and the trust settings, so a long origin
+ * can't cut them off. The length prefix keeps the origin from running into the fields after it. */
+static void tv_tls_make_key(char out[TV_TLS_KEY], const char *origin, bool verify, const void *conf) {
+    uint64_t n = strlen(origin);
+    uint8_t len[8], v = verify, d[SHA256_DIGEST_LENGTH];
+    for (int i = 0; i < 8; i++) len[i] = (uint8_t)(n >> (8 * i));
+    SHA256_CTX c;
+    SHA256_Init(&c);
+    SHA256_Update(&c, len, sizeof len);
+    SHA256_Update(&c, origin, n);
+    SHA256_Update(&c, &v, 1);
+    SHA256_Update(&c, &conf, sizeof conf); /* the pointer: a configuration lives for the whole run */
+    SHA256_Final(d, &c);
+    for (int i = 0; i < SHA256_DIGEST_LENGTH; i++) snprintf(out + 2 * i, 3, "%02x", d[i]);
+}
+
 static tv_tls *tv_tls_open(int fd, const char *host, const char *key, bool verify, const char *ca, size_t ca_len) {
     tv_tls_init();
     const char *off = getenv("NODE_TLS_REJECT_UNAUTHORIZED");
@@ -373,7 +392,7 @@ static tv_tls *tv_tls_open(int fd, const char *host, const char *key, bool verif
     tv_tls *t = calloc(1, sizeof *t);
     t->ssl = ssl;
     t->conf = conf;
-    snprintf(t->key, sizeof t->key, "%s|%d|%p", key, verify, (void *)conf);
+    tv_tls_make_key(t->key, key, verify, conf);
     SSL_set_ex_data(ssl, tv_tls_index, t);
     tv_tls_attach(t, fd);
     SSL_set_connect_state(ssl);
